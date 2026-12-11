@@ -1,14 +1,29 @@
 // Menerima pesan WA dari Fonnte (webhook) lalu menjalankan perintah
 const crypto = require('crypto');
-const { digits, kirimWA, khfy, ringkas } = require('../../lib/util');
+const {
+  digits, kirimWA, khfy, rapikan, daftarStok, formatStok, formatProduk, db, simpanOrder, orderTerakhir,
+} = require('../../lib/util');
 
 const BANTUAN = [
-  '*Perintah bot khfy*',
-  'beli KODE NOMOR  → contoh: beli XLA14 087812345678',
-  'stok  → cek stok akrab',
-  'harga [kata]  → daftar produk, contoh: harga XLA',
-  'status REFID  → cek status transaksi',
+  '🤖 *PERINTAH BOT KHFY*',
+  '',
+  '📦 *stok*',
+  '   Lihat stok bernomor',
+  '',
+  '🛒 *order/NOMOR/NO_STOK*',
+  '   order/087812345678/1',
+  '',
+  '💰 *harga KATA*',
+  '   harga XLA',
+  '',
+  '🔎 *status NOMOR*',
+  '   status 087812345678',
+  '',
+  '💳 *saldo*',
+  '   Saldo & rekap hari ini',
 ].join('\n');
+
+const keNol = (n) => digits(n).replace(/^62/, '0');
 
 module.exports = async (req, res) => {
   // Kunci rahasia di URL supaya orang lain tidak bisa memanggil bot
@@ -21,31 +36,88 @@ module.exports = async (req, res) => {
   // Hanya nomor pemilik yang boleh memberi perintah
   if (!pesan || sender !== digits(process.env.OWNER_NUMBER)) return res.status(200).end();
 
-  const [cmd, a, b] = pesan.split(/\s+/);
+  // Pisah perintah dengan garis miring atau spasi: order/0878.../1 atau order 0878... 1
+  const [cmd, a, b] = pesan.split(/[\s/]+/).filter(Boolean);
   let balas;
 
   try {
     switch ((cmd || '').toLowerCase()) {
-      case 'beli': {
-        if (!a || !b) { balas = 'Format: beli KODE NOMOR'; break; }
+      case 'order': {
+        if (!a || !b || !/^\d+$/.test(b)) {
+          balas = 'Format: *order/NOMOR/NO_STOK*\ncontoh: order/087812345678/1\nKetik *stok* untuk lihat nomor paket.';
+          break;
+        }
+        const list = daftarStok(await khfy('/api_v3/cek_stock_akrab', {}, false));
+        const p = list.find((x) => x.no === Number(b));
+        if (!p) { balas = `Nomor stok ${b} tidak ada. Ketik *stok* untuk lihat daftar.`; break; }
+        if (p.sisa <= 0) { balas = `🔴 *${p.nama}* (${p.kode}) sedang habis.`; break; }
+
         const reff = crypto.randomUUID();
-        const r = await khfy('/api_v2/trx', { produk: a.toUpperCase(), tujuan: digits(b).replace(/^62/, '0'), reff_id: reff });
-        balas = `🛒 Order ${a.toUpperCase()} ke ${b}\nRefID: ${reff}\n${ringkas(r, 800)}\n\nHasil akhir dikirim otomatis.`;
+        const tujuan = keNol(a);
+        const r = await khfy('/api_v2/trx', { produk: p.kode, tujuan, reff_id: reff });
+        await simpanOrder(tujuan, { reff, kode: p.kode, nama: p.nama, waktu: Date.now() });
+        balas = [
+          '🛒 *Order dikirim*',
+          `Paket  : ${p.nama} (${p.kode})`,
+          `Nomor  : ${tujuan}`,
+          '',
+          rapikan(r, 600),
+          '',
+          '⏳ Hasil sukses/gagal dikirim otomatis.',
+        ].join('\n');
         break;
       }
       case 'stok':
-        balas = '📦 Stok akrab:\n' + ringkas(await khfy('/api_v3/cek_stock_akrab', {}, false));
+        balas = '📦 *Stok Akrab*\n\n' + formatStok(await khfy('/api_v3/cek_stock_akrab', {}, false)) +
+          '\n\nOrder: *order/NOMOR/NO_STOK*';
         break;
-      case 'harga': {
-        let d = await khfy('/api_v2/list_product');
-        const list = Array.isArray(d) ? d : Array.isArray(d?.data) ? d.data : null;
-        if (list && a) d = list.filter((p) => JSON.stringify(p).toUpperCase().includes(a.toUpperCase()));
-        balas = '💰 Produk:\n' + ringkas(d);
+      case 'harga':
+        balas = '💰 *Daftar Produk*\n\n' + formatProduk(await khfy('/api_v2/list_product'), a);
+        break;
+      case 'status': {
+        if (!a) { balas = 'Format: *status NOMOR*\ncontoh: status 087812345678'; break; }
+        // Nomor HP → cari order terakhir; selain itu dianggap RefID
+        if (/^\+?\d+$/.test(a) && /^(62|0)8\d{6,}$/.test(a.replace(/\D/g, ''))) {
+          if (!(await db('PING'))) { balas = '⚠️ Database belum dipasang, cek status per nomor belum bisa.'; break; }
+          const o = await orderTerakhir(keNol(a));
+          if (!o) { balas = `Belum ada order untuk ${keNol(a)} (30 hari terakhir).`; break; }
+          const r = await khfy('/api_v2/history', { refid: o.reff });
+          balas = [
+            '🔎 *Status*',
+            `Paket  : ${o.nama} (${o.kode})`,
+            `Nomor  : ${keNol(a)}`,
+            `Waktu  : ${new Date(o.waktu).toLocaleString('id-ID', { timeZone: 'Asia/Makassar' })}`,
+            '',
+            rapikan(r),
+          ].join('\n');
+        } else {
+          balas = '🔎 *Status*\n\n' + rapikan(await khfy('/api_v2/history', { refid: a }));
+        }
         break;
       }
-      case 'status':
-        balas = a ? '🔎 ' + ringkas(await khfy('/api_v2/history', { refid: a }), 1500) : 'Format: status REFID';
+      case 'saldo': {
+        if (!(await db('PING'))) { balas = '⚠️ Database belum dipasang, data saldo belum bisa ditampilkan.'; break; }
+        const rp = (n) => 'Rp ' + Number(n || 0).toLocaleString('id-ID');
+        const tz = { timeZone: 'Asia/Makassar' };
+        const tgl = (d) => d.toLocaleDateString('en-CA', tz);
+        const s = JSON.parse((await db('GET', 'saldo:terakhir')) || 'null');
+        const baris = (label, arr) => {
+          const h = {};
+          for (let i = 0; i < (arr || []).length; i += 2) h[arr[i]] = arr[i + 1];
+          return `${label}\n   ✅ ${h.sukses || 0} sukses  ❌ ${h.gagal || 0} gagal\n   💸 ${rp(h.keluar)}`;
+        };
+        balas = [
+          '💳 *SALDO KHFY*',
+          '',
+          `Saldo  : *${s ? rp(s.saldo) : '-'}*`,
+          `Update : ${s ? new Date(s.waktu).toLocaleString('id-ID', tz) : '-'}`,
+          '',
+          baris('📅 *Hari ini*', await db('HGETALL', `harian:${tgl(new Date())}`)),
+          '',
+          '_Saldo diambil dari transaksi terakhir. Top up/bonus baru terlihat setelah transaksi berikutnya._',
+        ].join('\n');
         break;
+      }
       default:
         balas = BANTUAN;
     }
