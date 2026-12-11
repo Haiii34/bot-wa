@@ -76,6 +76,8 @@ module.exports = async (req, res) => {
     await db('HINCRBY', key, sukses ? 'sukses' : 'gagal', 1);
     if (sukses && harga) await db('HINCRBY', key, 'keluar', harga);
     await db('EXPIRE', key, 60 * 60 * 24 * 40);
+    // Simpan hasil per RefID untuk perintah "status NOMOR"
+    await db('SET', `hasil:${g.reffid}`, JSON.stringify({ status: g.status.toUpperCase(), ket: g.ket.trim() }), 'EX', 60 * 60 * 24 * 30);
   } catch {}
 
   await kirimWA(teks);
