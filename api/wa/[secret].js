@@ -56,20 +56,17 @@ module.exports = async (req, res) => {
         const tujuan = keNol(a);
         const r = await khfy('/api_v2/trx', { produk: p.kode, tujuan, reff_id: reff });
         await simpanOrder(tujuan, { reff, kode: p.kode, nama: p.nama, waktu: Date.now() });
-        balas = [
-          '🛒 *Order dikirim*',
-          `Paket  : ${p.nama} (${p.kode})`,
-          `Nomor  : ${tujuan}`,
-          '',
-          rapikan(r, 600),
-          '',
-          '⏳ Hasil sukses/gagal dikirim otomatis.',
-        ].join('\n');
+        console.log('[TRX]', tujuan, p.kode, JSON.stringify(r));
+        // Kalau khfy langsung menolak, kirim alasannya; kalau tidak, cukup "diproses"
+        const teksR = JSON.stringify(r || '').toLowerCase();
+        const ditolak = (r && (r.ok === false || r.status === false)) || /gagal|error|invalid|tidak valid|saldo tidak cukup/.test(teksR);
+        balas = ditolak
+          ? `❌ *${tujuan}* gagal diproses\n${(r && (r.message || r.msg)) || rapikan(r, 300)}`
+          : `⏳ *${tujuan}* diproses`;
         break;
       }
       case 'stok':
-        balas = '📦 *Stok Akrab*\n\n' + formatStok(await khfy('/api_v3/cek_stock_akrab', {}, false)) +
-          '\n\nOrder: *order/NOMOR/NO_STOK*';
+        balas = formatStok(await khfy('/api_v3/cek_stock_akrab', {}, false));
         break;
       case 'harga':
         balas = '💰 *Daftar Produk*\n\n' + formatProduk(await khfy('/api_v2/list_product'), a);

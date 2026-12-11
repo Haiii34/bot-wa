@@ -48,8 +48,14 @@ module.exports = async (req, res) => {
   const { nama, harga: hargaProduk } = await infoPaket(g.produk.toUpperCase());
 
   // Bagian "Saldo ..." dari khfy, contoh: "Saldo 988.210 - 70.000 = 918.210"
-  const nums = (g.saldo || '').match(/\d[\d.,]*/g)?.map(angka) || [];
-  const saldoAkhir = nums.length ? nums[nums.length - 1] : null;
+  console.log('[KHFY RAW]', message);
+  // Ambil angka rupiah saja (abaikan jam seperti 14:05:30)
+  const bagianSaldo = (g.saldo || '')
+    .replace(/\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4}/g, ' ')
+    .replace(/\d{1,2}:\d{2}(:\d{2})?/g, ' ');
+  const nums = (bagianSaldo.match(/\d[\d.,]*/g) || []).map(angka).filter((n) => n >= 100);
+  const setelahSama = bagianSaldo.split('=').pop().match(/\d[\d.,]*/);
+  const saldoAkhir = bagianSaldo.includes('=') && setelahSama ? angka(setelahSama[0]) : nums.length ? nums[nums.length - 1] : null;
   const harga = hargaProduk ?? (nums.length >= 3 ? nums[1] : null);
 
   const teks = [
