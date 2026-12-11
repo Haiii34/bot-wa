@@ -97,7 +97,25 @@ module.exports = async (req, res) => {
         const rp = (n) => 'Rp ' + Number(n || 0).toLocaleString('id-ID');
         const tz = { timeZone: 'Asia/Makassar' };
         const tgl = (d) => d.toLocaleDateString('en-CA', tz);
-        const s = JSON.parse((await db('GET', 'saldo:terakhir')) || 'null');
+        let s = JSON.parse((await db('GET', 'saldo:terakhir')) || 'null');
+        // Coba ambil saldo langsung dari khfy (endpoint dashboard panel)
+        try {
+          for (const params of [{}, { token: process.env.KHFY_API_KEY }]) {
+            const d = await khfy('/api_v2/dashboard', params);
+            console.log('[SALDO RAW]', JSON.stringify(d).slice(0, 500));
+            const cari = (o) => {
+              if (!o || typeof o !== 'object') return null;
+              for (const [k, v] of Object.entries(o)) {
+                if (/^saldo$|balance/i.test(k) && v !== '' && !isNaN(Number(String(v).replace(/[^\d.-]/g, '')))) return v;
+                const x = cari(v);
+                if (x != null) return x;
+              }
+              return null;
+            };
+            const v = cari(d);
+            if (v != null) { s = { saldo: Number(String(v).replace(/[^\d]/g, '')), waktu: Date.now(), live: true }; break; }
+          }
+        } catch {}
         const baris = (label, arr) => {
           const h = {};
           for (let i = 0; i < (arr || []).length; i += 2) h[arr[i]] = arr[i + 1];
@@ -111,7 +129,7 @@ module.exports = async (req, res) => {
           '',
           baris('📅 *Hari ini*', await db('HGETALL', `harian:${tgl(new Date())}`)),
           '',
-          '_Saldo diambil dari transaksi terakhir. Top up/bonus baru terlihat setelah transaksi berikutnya._',
+          s && s.live ? '_Saldo langsung dari khfy._' : '_Saldo dari transaksi terakhir (saldo langsung belum terbaca)._',
         ].join('\n');
         break;
       }
