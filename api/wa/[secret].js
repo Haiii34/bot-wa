@@ -13,9 +13,6 @@ const BANTUAN = [
   '🛒 *order/NOMOR/NO_STOK*',
   '   order/087812345678/1',
   '',
-  '💰 *harga KATA*',
-  '   harga XLA',
-  '',
   '🔎 *status NOMOR*',
   '   status 087812345678',
   '',
@@ -74,9 +71,6 @@ module.exports = async (req, res) => {
           balas = formatStok(stok, petaHarga(produk));
         }
         break;
-      case 'harga':
-        balas = '💰 *Daftar Produk*\n\n' + formatProduk(await khfy('/api_v2/list_product'), a);
-        break;
       case 'status': {
         if (!a) { balas = 'Format: *status NOMOR*\ncontoh: status 087812345678'; break; }
         // Nomor HP → cari order terakhir; selain itu dianggap RefID
@@ -84,15 +78,35 @@ module.exports = async (req, res) => {
           if (!(await db('PING'))) { balas = '⚠️ Database belum dipasang, cek status per nomor belum bisa.'; break; }
           const o = await orderTerakhir(keNol(a));
           if (!o) { balas = `Belum ada order untuk ${keNol(a)} (30 hari terakhir).`; break; }
-          const r = await khfy('/api_v2/history', { refid: o.reff });
+          // Hasil dari webhook khfy (paling akurat); kalau belum ada, tanya API history
+          let h = JSON.parse((await db('GET', `hasil:${o.reff}`)) || 'null');
+          if (!h) {
+            const r = await khfy('/api_v2/history', { refid: o.reff });
+            console.log('[HISTORY RAW]', JSON.stringify(r).slice(0, 500));
+            const cari = (x, re) => {
+              if (!x || typeof x !== 'object') return null;
+              for (const [k, v] of Object.entries(x)) {
+                if (re.test(k) && v != null && typeof v !== 'object' && String(v).trim()) return String(v).trim();
+                const y = cari(v, re);
+                if (y) return y;
+              }
+              return null;
+            };
+            h = {
+              status: (cari(r, /^status(_text)?$/i) || 'DIPROSES').toUpperCase(),
+              ket: cari(r, /keterangan|ket|note|sn|message|msg/i) || '',
+            };
+            if (/^(TRUE|FALSE|1|0)$/.test(h.status)) h.status = 'DIPROSES';
+          }
+          const ikon = /SUKSES|SUCCESS/.test(h.status) ? '✅' : /GAGAL|FAIL|BATAL/.test(h.status) ? '❌' : '⏳';
           balas = [
             '🔎 *Status*',
             `Paket  : ${o.nama} (${o.kode})`,
             `Nomor  : ${keNol(a)}`,
             `Waktu  : ${new Date(o.waktu).toLocaleString('id-ID', { timeZone: 'Asia/Makassar' })}`,
-            '',
-            rapikan(r),
-          ].join('\n');
+            `Hasil  : ${ikon} ${h.status}`,
+            h.ket ? `Ket    : ${h.ket}` : null,
+          ].filter(Boolean).join('\n');
         } else {
           balas = '🔎 *Status*\n\n' + rapikan(await khfy('/api_v2/history', { refid: a }));
         }
